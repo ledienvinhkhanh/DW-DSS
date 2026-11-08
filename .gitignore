@@ -1,0 +1,27 @@
+# Data and generated files
+data/raw/Berka_Dataset/*
+!data/raw/Berka_Dataset/.gitkeep
+data/bronze/*
+!data/bronze/.gitkeep
+data/silver/*
+!data/silver/.gitkeep
+data/gold/*
+!data/gold/.gitkeep
+*.duckdb
+ml/models/*
+!ml/models/.gitkeep
+
+# Python
+__pycache__/
+.venv/
+.env
+.ipynb_checkpoints/
+
+# dbt
+dbt/target/
+dbt/logs/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
