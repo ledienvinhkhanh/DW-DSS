@@ -2,6 +2,9 @@
 
 Course project — Data Warehouses and Decision Support Systems (CO4031).
 
+A decision support system for retail credit risk built on a data lakehouse (Bronze → Silver → Gold),
+with analytics, a credit scoring model and an interactive application for decision makers.
+
 ## Repository structure
 
 ```
@@ -31,7 +34,98 @@ DW-DSS/
 └── tests/                # code tests
 ```
 
-## Data setup
+## Project progress
+ 
+| Stage | Content | Status |
+| --- | --- | --- |
+| 1 | Data preparation (Bronze, Silver) | ✅ Done |
+| 2 | Data warehouse (Gold star schema) | ⏳ To do |
+| 3 | EDA and credit risk models | ⏳ To do |
+| 4 | Decision support application | ⏳ To do |
+ 
+---
+
+
+## Stage 1 — Data preparation ✅
+ 
+### What was done
+ 
+**1. Data collection and check**
+ 
+- Source: Berka financial dataset (PKDD'99), 8 tables representing the bank's source systems.
+- Checked all files: row counts, unique primary keys, no duplicate rows, and all 8 foreign-key relationships valid.
+| Table | Rows | Source system |
+| --- | --- | --- |
+| account | 4,500 | Core banking |
+| client | 5,369 | Core banking |
+| disp | 5,369 | Core banking |
+| trans | 1,056,320 | Core banking |
+| order | 6,471 | Core banking |
+| card | 892 | Card management |
+| loan | 682 | Loan management |
+| district | 77 | Regional statistics |
+ 
+**2. Bronze layer** — `pipelines/ingest_bronze.py`
+ 
+- Loads the 8 raw CSV files into Parquet (`data/bronze/`) without changing any value.
+- Adds lineage columns: `_source_system`, `_source_file`, `_load_timestamp`.
+- Checks that the row count of every Parquet file matches its CSV file.
+**3. Silver layer** — dbt models in `dbt/models/silver/`
+ 
+8 cleaning models, written as Parquet files to `data/silver/`:
+ 
+| Model | Main cleaning |
+| --- | --- |
+| `slv_account` | Dates `YYMMDD` → DATE; statement frequency translated |
+| `slv_client` | `birth_number` decoded into birth date and gender (month + 50 = female) |
+| `slv_disp` | Client–account role (owner / disponent) |
+| `slv_card` | Issue date suffix ` 00:00:00` removed |
+| `slv_loan` | Status A–D described; labels `is_default` (B, D) and `is_running` (C, D) |
+| `slv_order` | Payment purpose translated; blank values → `unknown` |
+| `slv_trans` | `VYBER` mapped to debit; empty operation → `interest_credit`; Czech codes translated; `signed_amount` added |
+| `slv_district` | Columns A1–A16 renamed; missing 1995 values of Jesenik filled from 1996 and flagged |
+ 
+38 dbt data tests (unique, not_null, accepted_values, relationships) — all passing.
+ 
+### Key figures
+ 
+- 682 loans, of which 76 are defaults (status B or D) → **default rate 11.1%**.
+- 448 running loans (status C or D), of which 45 are in arrears.
+- Transactions from 1993-01-01 to 1998-12-31.
+---
+
+## Stage 2 — Data warehouse ⏳
+ 
+- Build the Gold layer star schema in DuckDB with dbt.
+- 6 dimensions: date, client, account, district, transaction type, loan status.
+- 3 facts: transactions, monthly account snapshot, loans.
+- Data tests for the Gold layer; OLAP queries for KPIs.
+## Stage 3 — EDA and credit risk models ⏳
+ 
+- Exploratory data analysis of loans, clients, accounts and districts.
+- Feature engineering from account behaviour before each loan.
+- Credit scoring model (probability of default) with explanations (SHAP).
+- Early-warning model for running loans; approval threshold optimisation.
+## Stage 4 — Decision support application ⏳
+ 
+- Streamlit application with modules: Executive Dashboard, Loan Decision Assistant,
+  Policy What-if Simulator, Early Warning Monitor, Data Pipeline Monitor.
+- OLAP dashboards; pipeline orchestration; evaluation and demo.
+
+
+---
+
+## How to run
+ 
+### Requirements
+ 
+- Python 3.9 or later (3.11+ recommended)
+- Install the packages, from the repository root:
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+### Data setup
 
 1. Download the Berka dataset from the team Google Drive: <https://drive.google.com/drive/folders/1kw1WWZBwQXvj_pmTDb5OAvPwbm0S4mZD?usp=sharing>
 2. Put the folder Berka_Dataset into `data/raw/`:
@@ -50,3 +144,20 @@ data/raw/Berka_Dataset/
 
 The data is not committed to Git.
 
+### Run Stage 1
+ 
+```bash
+# 1. Bronze: raw CSV -> data/bronze/*.parquet   (run from the repository root)
+python3 -m pipelines.ingest_bronze
+ 
+# 2. Silver: build the 8 models and run the 38 tests   (run from the dbt/ folder)
+cd dbt
+python3 -m dbt.cli.main build --profiles-dir .
+cd ..
+```
+ 
+Expected results:
+ 
+- Bronze: `Bronze load finished: all tables OK`
+- Silver: `Done. PASS=46 WARN=0 ERROR=0`
+---

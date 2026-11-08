@@ -1,0 +1,104 @@
+version: 2
+
+# Data quality tests for the Silver layer (run with: dbt test)
+models:
+  - name: slv_account
+    columns:
+      - name: account_id
+        data_tests: [unique, not_null]
+      - name: district_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_district'), field: district_id}}
+      - name: statement_frequency
+        data_tests:
+          - accepted_values: {arguments: {values: ['monthly', 'weekly', 'after_transaction']}}
+      - name: open_date
+        data_tests: [not_null]
+
+  - name: slv_client
+    columns:
+      - name: client_id
+        data_tests: [unique, not_null]
+      - name: birth_date
+        data_tests: [not_null]
+      - name: gender
+        data_tests:
+          - accepted_values: {arguments: {values: ['M', 'F']}}
+      - name: district_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_district'), field: district_id}}
+
+  - name: slv_disp
+    columns:
+      - name: disp_id
+        data_tests: [unique, not_null]
+      - name: client_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_client'), field: client_id}}
+      - name: account_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_account'), field: account_id}}
+      - name: disp_type
+        data_tests:
+          - accepted_values: {arguments: {values: ['owner', 'disponent']}}
+
+  - name: slv_card
+    columns:
+      - name: card_id
+        data_tests: [unique, not_null]
+      - name: disp_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_disp'), field: disp_id}}
+      - name: card_type
+        data_tests:
+          - accepted_values: {arguments: {values: ['junior', 'classic', 'gold']}}
+
+  - name: slv_loan
+    columns:
+      - name: loan_id
+        data_tests: [unique, not_null]
+      - name: account_id
+        data_tests:
+          - unique   # at most one loan per account
+          - relationships: {arguments: {to: ref('slv_account'), field: account_id}}
+      - name: status
+        data_tests:
+          - accepted_values: {arguments: {values: ['A', 'B', 'C', 'D']}}
+      - name: is_default
+        data_tests: [not_null]
+
+  - name: slv_order
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: account_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_account'), field: account_id}}
+
+  - name: slv_trans
+    columns:
+      - name: trans_id
+        data_tests: [unique, not_null]
+      - name: account_id
+        data_tests:
+          - relationships: {arguments: {to: ref('slv_account'), field: account_id}}
+      - name: trans_date
+        data_tests: [not_null]
+      - name: direction
+        data_tests:
+          - accepted_values: {arguments: {values: ['credit', 'debit']}}
+      - name: operation
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['card_withdrawal', 'cash_deposit', 'collection_from_other_bank',
+                         'cash_withdrawal', 'remittance_to_other_bank', 'interest_credit']
+
+  - name: slv_district
+    columns:
+      - name: district_id
+        data_tests: [unique, not_null]
+      - name: unemployment_rate_1995
+        data_tests: [not_null]
+      - name: crimes_1995
+        data_tests: [not_null]

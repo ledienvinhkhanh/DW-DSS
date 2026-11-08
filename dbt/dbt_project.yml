@@ -1,0 +1,14 @@
+name: credit_dw
+version: "1.0.0"
+config-version: 2
+profile: credit_dw
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  credit_dw:
+    silver:
+      +materialized: external   # written as Parquet files to data/silver/

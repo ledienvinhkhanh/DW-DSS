@@ -1,0 +1,16 @@
+version: 2
+
+# Bronze Parquet files written by pipelines/ingest_bronze.py
+sources:
+  - name: bronze
+    meta:
+      external_location: "../data/bronze/{name}.parquet"
+    tables:
+      - name: account
+      - name: client
+      - name: disp
+      - name: trans
+      - name: order
+      - name: card
+      - name: loan
+      - name: district

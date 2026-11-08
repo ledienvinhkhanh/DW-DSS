@@ -1,0 +1,8 @@
+credit_dw:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../data/gold/warehouse.duckdb   # DuckDB database file (Gold tables will live here)
+      external_root: ../data/silver         # where "external" models write their Parquet files
+      threads: 4
