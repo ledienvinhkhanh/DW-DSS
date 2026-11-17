@@ -12,3 +12,5 @@ models:
   credit_dw:
     silver:
       +materialized: external   # written as Parquet files to data/silver/
+    gold:
+      +materialized: table      # stored in data/gold/warehouse.duckdb

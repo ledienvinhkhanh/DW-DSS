@@ -39,8 +39,8 @@ DW-DSS/
 | Stage | Content | Status |
 | --- | --- | --- |
 | 1 | Data preparation (Bronze, Silver) | ✅ Done |
-| 2 | Data warehouse (Gold star schema) | ⏳ To do |
-| 3 | EDA and credit risk models | ⏳ To do |
+| 2 | Data warehouse (Gold star schema) | ✅ Done |
+| 3 | EDA and credit risk models | ✅ Done |
 | 4 | Decision support application | ⏳ To do |
  
 ---
@@ -100,12 +100,17 @@ DW-DSS/
 - 6 dimensions: date, client, account, district, transaction type, loan status.
 - 3 facts: transactions, monthly account snapshot, loans.
 - Data tests for the Gold layer; OLAP queries for KPIs.
-## Stage 3 — EDA and credit risk models ⏳
- 
-- Exploratory data analysis of loans, clients, accounts and districts.
-- Feature engineering from account behaviour before each loan.
-- Credit scoring model (probability of default) with explanations (SHAP).
-- Early-warning model for running loans; approval threshold optimisation.
+## Stage 3 — EDA and credit risk models ✅
+
+Full write-up: [`docs/report/stage3_credit_risk_models.md`](docs/report/stage3_credit_risk_models.md).
+
+- `notebooks/01_eda.ipynb` — EDA of loans, clients, accounts, districts; figures in `docs/report/fig/`.
+- `ml/features.py` — 61 loan features built only from data before the loan date (leakage test in `tests/`).
+- `ml/train_scoring.py` — probability-of-default model (calibrated XGBoost, SHAP, risk bands A–E): holdout ROC-AUC 0.93, time-split 0.94.
+- `ml/early_warning.py` — early-warning model and red/amber/green watch-list for the 448 running loans.
+- `ml/threshold.py` — approval threshold optimisation (default LGD 0.6, margin 8%: threshold 0.22, profit +32% vs approving all).
+- `ml/score.py` — API for Stage 4: `score_loan()`, `early_warning_table()`.
+
 ## Stage 4 — Decision support application ⏳
  
 - Streamlit application with modules: Executive Dashboard, Loan Decision Assistant,
@@ -156,7 +161,21 @@ python3 -m dbt.cli.main build --profiles-dir .
 cd ..
 ```
  
-Expected results:
+### Run Stage 3
+
+Close DBeaver (or any tool holding `data/gold/warehouse.duckdb`) first. From the repository root:
+
+```bash
+python3 -m ml.features        # -> ml/features/loan_features.parquet
+python3 -m ml.train_scoring   # PD model, oof_pd.parquet, figures
+python3 -m ml.early_warning   # early-warning model and watch-list
+python3 -m ml.threshold       # approval threshold
+python3 -m pytest tests       # leakage and API tests
+```
+
+Run order matters: `early_warning` and `threshold` read the output of `train_scoring`.
+
+### Expected results (Stage 1)
  
 - Bronze: `Bronze load finished: all tables OK`
 - Silver: `Done. PASS=46 WARN=0 ERROR=0`

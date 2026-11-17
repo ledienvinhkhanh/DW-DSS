@@ -26,3 +26,4 @@ dbt/logs/
 .vscode/
 .idea/
 dbt/.user.yml
+ml/features/*

@@ -1,0 +1,52 @@
+version: 2
+
+# Data quality tests for the Gold layer
+models:
+  - name: dim_date
+    columns: [{name: date_key, data_tests: [unique, not_null]}]
+  - name: dim_district
+    columns: [{name: district_sk, data_tests: [unique, not_null]}]
+  - name: dim_account
+    columns:
+      - {name: account_sk, data_tests: [unique, not_null]}
+      - {name: account_id, data_tests: [unique, not_null]}
+      - name: district_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_district'), field: district_sk}}}]
+  - name: dim_client
+    columns:
+      - {name: client_sk, data_tests: [unique, not_null]}
+      - {name: client_id, data_tests: [not_null]}
+      - name: district_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_district'), field: district_sk}}}]
+  - name: dim_transaction_type
+    columns: [{name: transaction_type_sk, data_tests: [unique, not_null]}]
+  - name: dim_loan_status
+    columns: [{name: loan_status_sk, data_tests: [unique, not_null]}]
+
+  - name: fact_transaction
+    columns:
+      - {name: trans_id, data_tests: [unique, not_null]}
+      - name: account_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_account'), field: account_sk}}}]
+      - name: date_key
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_date'), field: date_key}}}]
+      - name: transaction_type_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_transaction_type'), field: transaction_type_sk}}}]
+  - name: fact_account_monthly
+    columns:
+      - name: account_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_account'), field: account_sk}}}]
+      - name: month_key
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_date'), field: date_key}}}]
+  - name: fact_loan
+    columns:
+      - {name: loan_id, data_tests: [unique, not_null]}
+      - name: account_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_account'), field: account_sk}}}]
+      - name: client_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_client'), field: client_sk}}}]
+      - name: loan_date_key
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_date'), field: date_key}}}]
+      - name: loan_status_sk
+        data_tests: [not_null, {relationships: {arguments: {to: ref('dim_loan_status'), field: loan_status_sk}}}]
+      - {name: default_label, data_tests: [not_null, {accepted_values: {arguments: {values: [0, 1]}}}]}
