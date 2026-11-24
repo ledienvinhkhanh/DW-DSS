@@ -1,0 +1,15 @@
+services:
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    container_name: dw-dss-streamlit
+    ports:
+      - "8501:8501"
+    environment:
+      - PYTHONPATH=/app
+    volumes:
+      - ./app:/app/app
+      - ./data/gold:/app/data/gold:ro
+      - ./ml/models:/app/ml/models:ro
+      - ./ml/features:/app/ml/features:ro
