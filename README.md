@@ -1,206 +1,223 @@
 # A Decision Support System for Retail Credit Risk Management
 
-Course project — Data Warehouses and Decision Support Systems (CO4031).
+Course project, Data Warehouses and Decision Support Systems (CO4031), Group 01.
 
-A decision support system for retail credit risk built on a data lakehouse (Bronze → Silver → Gold), with analytics, a credit scoring model and an interactive application for decision makers.
+A credit decision support system for a retail bank. Raw data from the bank's source systems is loaded into a
+lakehouse (Bronze → Silver → Gold star schema in DuckDB), analysed with a credit scoring model, and delivered
+through an interactive Streamlit application with one screen per decision maker.
+
+| Module | Decision maker | Business question |
+| --- | --- | --- |
+| Executive Dashboard | Head of Retail Banking | What is the default rate and exposure by district, period, term and client segment? |
+| Loan Decision Assistant | Credit officers, branch managers | What is this applicant's probability of default, and why? |
+| Policy What-if Simulator | Head of Credit Risk Management | Which approval cut-off balances volume, losses and profit? |
+| Early Warning Monitor | Head of Credit Risk Management | Which running loans show signs of deterioration? |
+
+---
+
+## Architecture
+
+```
+data/raw/*.csv  ──(Python)──▶  Bronze (Parquet)  ──(dbt)──▶  Silver (Parquet)  ──(dbt)──▶  Gold (DuckDB star schema)
+                                                                                                │
+                                                     ml/  features → PD model → early warning → threshold
+                                                                                                │
+                                                                         app/  Streamlit (4 modules)
+```
+
+| Layer | Tool | Location |
+| --- | --- | --- |
+| Bronze: raw files as received + lineage columns | Python + DuckDB | `pipelines/ingest_bronze.py` → `data/bronze/` |
+| Silver: cleaned, typed, translated | dbt (8 models) | `dbt/models/silver/` → `data/silver/` |
+| Gold: 3 facts + 6 dimensions | dbt (9 models) | `dbt/models/gold/` → `data/gold/warehouse.duckdb` |
+| Models: PD, early warning, threshold | pandas, scikit-learn, XGBoost, SHAP | `ml/` → `ml/models/` |
+| Application | Streamlit + Plotly | `app/` |
+| Decision log (credit decisions, reviews) | DuckDB | `data/app/decisions.duckdb` (created on first use) |
+
+**Gold layer:** `fact_transaction` (one row per transaction), `fact_account_monthly` (one row per account per month),
+`fact_loan` (one row per loan); dimensions `dim_date`, `dim_client` (SCD Type 2 structure), `dim_account`,
+`dim_district`, `dim_transaction_type`, `dim_loan_status`.
 
 ## Repository structure
 
 ```
 DW-DSS/
-├── data/                 # not committed to Git
-│   ├── raw/
-│   │   └── Berka_Dataset/  # the 8 Berka CSV files (download from Google Drive)
-│   ├── bronze/           # raw data as loaded (Parquet)
-│   ├── silver/           # cleaned data
-│   └── gold/             # data warehouse (star schema)
-├── pipelines/            # data ingestion (raw -> bronze)
-├── dbt/
-│   ├── models/
-│   │   ├── silver/       # cleaning models
-│   │   └── gold/         # dimension and fact models
-│   └── tests/            # data quality tests
-├── orchestration/
-│   └── dags/             # Airflow DAGs
-├── ml/                   # features, training, scoring
-│   └── models/           # trained models (not committed)
-├── app/                  # Streamlit decision support application
-│   └── pages/            # one page per module
-├── notebooks/            # EDA and experiments
-├── docs/
-│   ├── report/           # final report
-│   └── diagrams/         # architecture, star schema
-└── tests/                # code tests
+├── data/                    # generated, not committed to Git
+│   ├── raw/Berka_Dataset/   # the 8 Berka CSV files (download, see below)
+│   ├── bronze/  silver/  gold/
+│   └── app/                 # decision log of the application
+├── pipelines/               # raw CSV -> Bronze
+├── dbt/                     # Silver and Gold models + data tests
+├── ml/                      # features, PD model, early warning, threshold, scoring API
+├── app/
+│   ├── main.py              # entry point
+│   ├── views/               # one file per module
+│   └── assets/              # logo, district map (GeoJSON)
+├── notebooks/01_eda.ipynb   # exploratory data analysis
+├── docs/report/             # report material and figures
+└── tests/                   # pytest tests
 ```
-
-## Project progress
-
-| Stage | Content | Status |
-| :---- | :---- | :---- |
-| 1 | Data preparation (Bronze, Silver) | ✅ Done |
-| 2 | Data warehouse (Gold star schema) | ✅ Done |
-| 3 | EDA and credit risk models | ✅ Done |
-| 4 | Decision support application | ⏳ To do |
-
----
-
-## Stage 1 — Data preparation ✅
-
-### What was done
-
-**1\. Data collection and check**
-
-- Source: Berka financial dataset (PKDD'99), 8 tables representing the bank's source systems.  
-- Checked all files: row counts, unique primary keys, no duplicate rows, and all 8 foreign-key relationships valid. \| Table \| Rows \| Source system \| \| \--- \| \--- \| \--- \| \| account \| 4,500 \| Core banking \| \| client \| 5,369 \| Core banking \| \| disp \| 5,369 \| Core banking \| \| trans \| 1,056,320 \| Core banking \| \| order \| 6,471 \| Core banking \| \| card \| 892 \| Card management \| \| loan \| 682 \| Loan management \| \| district \| 77 \| Regional statistics \|
-
-**2\. Bronze layer** — `pipelines/ingest_bronze.py`
-
-- Loads the 8 raw CSV files into Parquet (`data/bronze/`) without changing any value.  
-- Adds lineage columns: `_source_system`, `_source_file`, `_load_timestamp`.  
-- Checks that the row count of every Parquet file matches its CSV file. **3\. Silver layer** — dbt models in `dbt/models/silver/`
-
-8 cleaning models, written as Parquet files to `data/silver/`:
-
-| Model | Main cleaning |
-| :---- | :---- |
-| `slv_account` | Dates `YYMMDD` → DATE; statement frequency translated |
-| `slv_client` | `birth_number` decoded into birth date and gender (month \+ 50 \= female) |
-| `slv_disp` | Client–account role (owner / disponent) |
-| `slv_card` | Issue date suffix  `00:00:00` removed |
-| `slv_loan` | Status A–D described; labels `is_default` (B, D) and `is_running` (C, D) |
-| `slv_order` | Payment purpose translated; blank values → `unknown` |
-| `slv_trans` | `VYBER` mapped to debit; empty operation → `interest_credit`; Czech codes translated; `signed_amount` added |
-| `slv_district` | Columns A1–A16 renamed; missing 1995 values of Jesenik filled from 1996 and flagged |
-
-38 dbt data tests (unique, not\_null, accepted\_values, relationships) — all passing.
-
-### Key figures
-
-- 682 loans, of which 76 are defaults (status B or D) → **default rate 11.1%**.  
-- 448 running loans (status C or D), of which 45 are in arrears.  
-- Transactions from 1993-01-01 to 1998-12-31.
-
----
-
-## Stage 2 — Data warehouse ⏳
-
-- Build the Gold layer star schema in DuckDB with dbt.  
-- 6 dimensions: date, client, account, district, transaction type, loan status.  
-- 3 facts: transactions, monthly account snapshot, loans.  
-- Data tests for the Gold layer; OLAP queries for KPIs.
-
-## Stage 3 — EDA and credit risk models ✅
-
-Full write-up: [`docs/report/stage3_credit_risk_models.md`](http://docs/report/stage3_credit_risk_models.md).
-
-- `notebooks/01_eda.ipynb` — EDA of loans, clients, accounts, districts; figures in `docs/report/fig/`.  
-- `ml/features.py` — 61 loan features built only from data before the loan date (leakage test in `tests/`).  
-- `ml/train_scoring.py` — probability-of-default model (calibrated XGBoost, SHAP, risk bands A–E): holdout ROC-AUC 0.93, time-split 0.94.  
-- `ml/early_warning.py` — early-warning model and red/amber/green watch-list for the 448 running loans.  
-- `ml/threshold.py` — approval threshold optimisation (default LGD 0.6, margin 8%: threshold 0.22, profit \+32% vs approving all).  
-- `ml/score.py` — API for Stage 4: `score_loan()`, `early_warning_table()`.
-
-## 
-
-## Stage 4 — Decision support application ⏳
-
-- Streamlit application with modules: Executive Dashboard, Loan Decision Assistant, Policy What-if Simulator, Early Warning Monitor, Data Pipeline Monitor.  
-- OLAP dashboards; pipeline orchestration; evaluation and demo.
 
 ---
 
 ## How to run
 
-### Requirements
+The whole pipeline runs on a laptop in about 2 to 3 minutes. Every command below is run from the
+**repository root** unless it says otherwise.
 
-- Python 3.9 or later (3.11+ recommended)  
-- Install the packages, from the repository root:
+### 1. Requirements
 
-```sh
-python3 -m pip install -r requirements.txt
+| | macOS | Windows |
+| --- | --- | --- |
+| Python | 3.12 (`brew install python@3.12` or python.org) | 3.12 from [python.org](https://www.python.org/downloads/), tick **"Add python.exe to PATH"** |
+| Extra | `brew install libomp` (OpenMP runtime needed by XGBoost) | nothing extra |
+| Shell | Terminal (zsh) | PowerShell |
+
+Python 3.9 and older are not supported (the code uses `X | None` type hints). Python 3.12 is the tested version.
+
+### 2. Get the code and create a virtual environment
+
+**macOS**
+
+```bash
+git clone <repository-url> DW-DSS
+cd DW-DSS
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-### Data setup
+**Windows (PowerShell)**
 
-1. Download the Berka dataset from the team Google Drive: [https\://drive.google.com/drive/folders/1kw1WWZBwQXvj\_pmTDb5OAvPwbm0S4mZD?usp=sharing](https://drive.google.com/drive/folders/1kw1WWZBwQXvj_pmTDb5OAvPwbm0S4mZD?usp=sharing)  
-2. Put the folder Berka\_Dataset into `data/raw/`:
+```powershell
+git clone <repository-url> DW-DSS
+cd DW-DSS
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled on this system"), run this once and
+activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+In Command Prompt (cmd) use `.venv\Scripts\activate.bat` instead.
+
+When the environment is active the prompt starts with `(.venv)`. All commands below assume it is active, so
+`python` means the environment's Python 3.12. Activate it again in every new terminal.
+
+### 3. Add the data
+
+1. Download the `Berka_Dataset` folder from the team Google Drive:
+   <https://drive.google.com/drive/folders/1kw1WWZBwQXvj_pmTDb5OAvPwbm0S4mZD?usp=sharing>
+2. Put the 8 CSV files in `data/raw/Berka_Dataset/`:
 
 ```
 data/raw/Berka_Dataset/
-├── account.csv
-├── card.csv
-├── client.csv
-├── disp.csv
-├── district.csv
-├── loan.csv
-├── order.csv
-└── trans.csv
+├── account.csv   card.csv    client.csv   disp.csv
+└── district.csv  loan.csv    order.csv    trans.csv
 ```
 
-The data is not committed to Git.
+### 4. Build the data warehouse
 
-### Run Stage 1
+The commands are the same on macOS and Windows.
 
-```sh
-# 1. Bronze: raw CSV -> data/bronze/*.parquet   (run from the repository root)
-python3 -m pipelines.ingest_bronze
- 
-# 2. Silver: build the 8 models and run the 38 tests   (run from the dbt/ folder)
+```bash
+# 4.1 Bronze: raw CSV -> data/bronze/*.parquet
+python -m pipelines.ingest_bronze
+
+# 4.2 Silver + Gold: 17 dbt models and 82 data tests (run inside the dbt folder)
 cd dbt
-python3 -m dbt.cli.main build --profiles-dir .
+python -m dbt.cli.main build --profiles-dir .
 cd ..
 ```
 
-### Run Stage 3
+Expected output:
 
-Close DBeaver (or any tool holding `data/gold/warehouse.duckdb`) first. From the repository root:
+- Bronze: `Bronze load finished: all tables OK`
+- dbt: `Done. PASS=99 WARN=0 ERROR=0 SKIP=0` (17 models + 82 tests)
 
-```sh
-python3 -m ml.features        # -> ml/features/loan_features.parquet
-python3 -m ml.train_scoring   # PD model, oof_pd.parquet, figures
-python3 -m ml.early_warning   # early-warning model and watch-list
-python3 -m ml.threshold       # approval threshold
-python3 -m pytest tests       # leakage and API tests
+### 5. Train the models
+
+Run in this order: each step reads the output of the previous one.
+
+```bash
+python -m ml.features        # loan features            -> ml/features/loan_features.parquet
+python -m ml.train_scoring   # PD model, grades, SHAP   -> ml/models/pd_model.joblib, oof_pd.parquet
+python -m ml.early_warning   # early-warning model      -> ml/models/ew_model.joblib, ew_watchlist.parquet
+python -m ml.threshold       # approval cut-off         -> ml/models/threshold.json
 ```
 
-Run order matters: `early_warning` and `threshold` read the output of `train_scoring`.
+Expected results: PD model ROC-AUC about 0.93 on holdout, 682 loans with an 11.1% default rate,
+448 running loans of which 45 are in arrears.
 
-### Expected results (Stage 1\)
+### 6. Run the tests (optional)
 
-- Bronze: `Bronze load finished: all tables OK`  
-- Silver: `Done. PASS=46 WARN=0 ERROR=0`
-
-**Run Stage 4 (Streamlit Application)**
-
-Make sure Stages 1–3 have been run first so that `data/gold/warehouse.duckdb`, `ml/models/`, and `ml/features/` exist locally.
-
-**Option 1 — Docker (Recommended)**
-
-From the repository root:
-
-```
-docker compose up -d --build
- 
+```bash
+python -m pytest tests
 ```
 
-Open **http\://localhost:8501** in your browser. To stop the container:
+Expected: `10 passed`. The tests check leakage-free features, scoring, threshold logic and the decision log.
 
-```
-docker compose down
- 
-```
+### 7. Start the application
 
-**Option 2 — Local Python**
-
-From the repository root:
-
-```
-python3 -m pip install streamlit plotly
- streamlit run app/Home.py
- 
+```bash
+streamlit run app/main.py
 ```
 
-Open **http\://localhost:8501** in your browser.
+The app opens at <http://localhost:8501>. Stop it with `Ctrl + C` in the terminal.
+
+### Quick reference: full run
+
+**macOS**
+
+```bash
+source .venv/bin/activate
+python -m pipelines.ingest_bronze
+cd dbt && python -m dbt.cli.main build --profiles-dir . && cd ..
+python -m ml.features && python -m ml.train_scoring && python -m ml.early_warning && python -m ml.threshold
+streamlit run app/main.py
+```
+
+**Windows (PowerShell)**
+
+```powershell
+.venv\Scripts\Activate.ps1
+python -m pipelines.ingest_bronze
+cd dbt; python -m dbt.cli.main build --profiles-dir .; cd ..
+python -m ml.features; python -m ml.train_scoring; python -m ml.early_warning; python -m ml.threshold
+streamlit run app/main.py
+```
 
 ---
 
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `Cannot open ... warehouse.duckdb` / `IO Error: Could not set lock on file` | Another program holds the database. Close DBeaver (or any SQL client) and stop the Streamlit app before running `dbt build` or the `ml` scripts. This happens most often on Windows. |
+| `Missing files in data/raw/Berka_Dataset` | The CSV files are missing or in a sub-folder. Put the 8 files directly in `data/raw/Berka_Dataset/`. |
+| macOS: `XGBoostError: ... libxgboost.dylib could not be loaded` | Run `brew install libomp`. |
+| `TypeError: unsupported operand type(s) for \|` | Wrong Python version. Check `python --version` shows 3.12 and that `.venv` is active. |
+| `ModuleNotFoundError: No module named 'ml'` or `'pipelines'` | Run the command from the repository root, not from a sub-folder. |
+| `FileNotFoundError: ... oof_pd.parquet` or `pd_model.joblib` | Step 5 was skipped or run out of order. Run the four `ml` commands again in order. |
+| Windows: `py` is not recognised | Use `python -m venv .venv` and check that `python --version` shows 3.12. |
+| The app shows old numbers after a rebuild | In the app menu (top right) choose **Clear cache**, or restart `streamlit run`. |
+
+## Notes
+
+- **Data:** Berka financial dataset (PKDD'99 Discovery Challenge), real anonymised data from a Czech retail bank,
+  1993 to 1998. It represents the bank's four source systems: core banking, card management, loan management and
+  regional statistics. A loan is a default when its status is B (finished, not paid) or D (running, in arrears).
+- **Assumptions:** interest margin (8% a year) and loss given default (60%) are assumed values; change them in the
+  Policy What-if Simulator. Lending limits of the simulated users in the decision log are also assumptions.
+- **Early warning:** scores are computed on one snapshot at 31 Dec 1998; the data has no month-by-month history of
+  arrears.
+- **District map:** a simplified copy of `okresy.json` from
+  [siwekm/czech-geojson](https://github.com/siwekm/czech-geojson) (CC-BY-4.0), stored in `app/assets/`.
+- Model write-up: [`docs/report/stage3_credit_risk_models.md`](docs/report/stage3_credit_risk_models.md).
